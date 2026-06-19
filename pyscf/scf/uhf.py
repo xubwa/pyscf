@@ -147,10 +147,10 @@ def make_rdm1(mo_coeff, mo_occ, **kwargs):
     Returns:
         A list of 2D ndarrays for alpha and beta spins
     '''
-    mo_a = mo_coeff[0]
-    mo_b = mo_coeff[1]
-    dm_a = numpy.dot(mo_a*mo_occ[0], mo_a.conj().T)
-    dm_b = numpy.dot(mo_b*mo_occ[1], mo_b.conj().T)
+    mo_a = mo_coeff[0][:,mo_occ[0]>0]
+    mo_b = mo_coeff[1][:,mo_occ[1]>0]
+    dm_a = numpy.dot(mo_a*mo_occ[0][mo_occ[0]>0], mo_a.conj().T)
+    dm_b = numpy.dot(mo_b*mo_occ[1][mo_occ[1]>0], mo_b.conj().T)
     return lib.tag_array((dm_a, dm_b), mo_coeff=mo_coeff, mo_occ=mo_occ)
 
 def make_rdm2(mo_coeff, mo_occ):
@@ -292,7 +292,10 @@ def get_occ(mf, mo_energy=None, mo_coeff=None):
     mo_occ = numpy.zeros_like(mo_energy)
     mo_occ[0,e_idx_a[:n_a]] = 1
     mo_occ[1,e_idx_b[:n_b]] = 1
-    if mf.verbose >= logger.INFO and n_a < nmo and n_b > 0 and n_b < nmo:
+    if n_a > nmo or n_b > nmo:
+        raise RuntimeError('Failed to assign mo_occ. '
+                           f'nelec ({n_a}, {n_b}) > Nmo ({nmo})')
+    if mf.verbose >= logger.INFO and n_a < nmo and n_b < nmo:
         if e_sort_a[n_a-1]+1e-3 > e_sort_a[n_a]:
             logger.warn(mf, 'alpha nocc = %d  HOMO %.15g >= LUMO %.15g',
                         n_a, e_sort_a[n_a-1], e_sort_a[n_a])
@@ -656,7 +659,7 @@ def canonicalize(mf, mo_coeff, mo_occ, fock=None):
             f1 = reduce(numpy.dot, (orb.conj().T, fock, orb))
             e, c = scipy.linalg.eigh(f1)
             es[idx] = e
-            cs[:,idx] = numpy.dot(orb, c)
+            cs[:,idx] = orb.dot(c)
 
     mo = numpy.empty_like(mo_coeff)
     mo_e = numpy.empty(mo_occ.shape)
@@ -664,6 +667,8 @@ def canonicalize(mf, mo_coeff, mo_occ, fock=None):
     eig_(fock[0], mo_coeff[0], viridxa, mo_e[0], mo[0])
     eig_(fock[1], mo_coeff[1], occidxb, mo_e[1], mo[1])
     eig_(fock[1], mo_coeff[1], viridxb, mo_e[1], mo[1])
+    hf._adjust_phase_(mo[0])
+    hf._adjust_phase_(mo[1])
     return mo_e, mo
 
 def det_ovlp(mo1, mo2, occ1, occ2, ovlp):
@@ -807,10 +812,14 @@ class UHF(hf.SCF):
         hf.SCF.dump_flags(self, verbose)
         logger.info(self, 'number electrons alpha = %d  beta = %d', *self.nelec)
 
-    def eig(self, fock, s):
-        e_a, c_a = self._eigh(fock[0], s)
-        e_b, c_b = self._eigh(fock[1], s)
-        return numpy.array((e_a,e_b)), numpy.array((c_a,c_b))
+    def eig(self, fock, s, overwrite=False, x=None):
+        e_a, c_a = self._eigh(fock[0], s, x=x)
+        e_b, c_b = self._eigh(fock[1], s, overwrite, x)
+        nao, nmo = c_a.shape
+        c = numpy.empty((2, nmo, nao), dtype=c_a.dtype).transpose(0,2,1)
+        c[0] = c_a
+        c[1] = c_b
+        return numpy.stack((e_a,e_b)), c
 
     get_fock = get_fock
 
@@ -1123,6 +1132,8 @@ def _hf1e_scf(mf, *args):
     mf.mo_energy, mf.mo_coeff = mf.eig(h1e, s1e)
     mf.mo_occ = mf.get_occ(mf.mo_energy, mf.mo_coeff)
     mf.e_tot = mf.mo_energy[mf.mo_occ>0][0].real + mf.mol.energy_nuc()
+    if mf.chkfile:
+        mf.dump_chk(mf.chkfile)
     mf._finalize()
     return mf.e_tot
 

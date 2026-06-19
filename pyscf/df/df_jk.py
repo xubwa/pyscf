@@ -37,9 +37,16 @@ def density_fit(mf, auxbasis=None, with_df=None, only_dfj=False):
 
     Kwargs:
         auxbasis : str or basis dict
-            Same format to the input attribute mol.basis.  If auxbasis is
-            None, optimal auxiliary basis based on AO basis (if possible) or
-            even-tempered Gaussian basis will be used.
+            Same format as the input attribute mol.basis. If auxbasis is set to
+            None, an optimal auxiliary basis set will be selected based on the
+            AO basis set, according to the records in the basis set exchange
+            database and the predefined mappings in `pyscf.df.addons.DEFAULT_AUXBASIS`.
+            For DFT methods, the selection of auxiliary basis sets is also
+            influenced by the xc functional. The J-FIT basis set will be used for
+            local and semi-local functionals (LDA, GGA, and meta-GGA). JK-FIT
+            basis set will be employed for hybrid and RSH functionals.
+            If optimal auxiliary basis sets are not available, the PySCF built-in
+            even-tempered Gaussian basis set will be used.
 
         only_dfj : str
             Compute Coulomb integrals only and no approximation for HF
@@ -117,6 +124,8 @@ class _DFHF:
     __name_mixin__ = 'DF'
 
     _keys = {'with_df', 'only_dfj'}
+
+    only_dfj = None
 
     def __init__(self, mf, df=None, only_dfj=None):
         self.__dict__.update(mf.__dict__)
@@ -239,9 +248,21 @@ class _DFHF:
     NSR = method_not_implemented
     Polarizability = method_not_implemented
     RotationalGTensor = method_not_implemented
-    MP2 = method_not_implemented
+
+    def MP2(self, frozen=None, auxbasis=None):
+        mp_obj = self.DFMP2()
+        if auxbasis is not None:
+            mp_obj.with_df.auxbasis = auxbasis
+        return mp_obj
+
     CISD = method_not_implemented
-    CCSD = method_not_implemented
+
+    def CCSD(self, frozen=None, auxbasis=None):
+        from pyscf.cc import dfccsd, dfuccsd
+        cc_obj = self.DFCCSD(frozen)
+        if auxbasis is not None:
+            cc_obj.with_df.auxbasis = auxbasis
+        return cc_obj
 
     def CASCI(self, ncas, nelecas, auxbasis=None, ncore=None):
         from pyscf import mcscf

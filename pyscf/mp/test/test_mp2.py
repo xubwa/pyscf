@@ -16,6 +16,7 @@
 import unittest
 from functools import reduce
 import numpy
+import numpy as np
 from pyscf import lib
 from pyscf import gto
 from pyscf import scf
@@ -200,6 +201,14 @@ class KnownValues(unittest.TestCase):
         pt.kernel(with_t2=False)
         self.assertAlmostEqual(pt.emp2, -0.20168270592254167, 8)
 
+        pt.frozen = 0
+        pt.kernel(with_t2=False)
+        self.assertAlmostEqual(pt.emp2, -0.20401996716763607, 8)
+
+        pt.frozen = np.array([0])
+        pt.kernel(with_t2=False)
+        self.assertAlmostEqual(pt.emp2, -0.20168270592254167, 8)
+
     def test_mp2_outcore_frozen(self):
         pt = mp.mp2.MP2(mf)
         pt.max_memory = 0
@@ -283,13 +292,21 @@ class KnownValues(unittest.TestCase):
 
     def test_init_mp2(self):
         mf0 = mf
-        mf1 = scf.RHF(gto.M(atom='H', spin=1))
+        mf1 = scf.RHF(gto.M(atom='H', spin=1)).run()
+        dfmf0 = mf0.density_fit()
+        dfmf1 = mf1.density_fit()
         self.assertTrue(isinstance(mp.MP2(mf0), mp.mp2.RMP2))
         self.assertTrue(isinstance(mp.MP2(mf1), mp.ump2.UMP2))
-        self.assertTrue(isinstance(mp.MP2(mf0.density_fit()), mp.dfmp2.DFMP2))
-        #self.assertTrue(isinstance(mp.MP2(mf1.density_fit()), mp.dfmp2.DFUMP2))
+        self.assertTrue(isinstance(mp.MP2(dfmf0), mp.dfmp2.DFMP2))
+        self.assertTrue(isinstance(mp.MP2(dfmf1), mp.dfump2.DFUMP2))
         self.assertTrue(isinstance(mp.MP2(mf0.newton()), mp.mp2.RMP2))
         self.assertTrue(isinstance(mp.MP2(mf1.newton()), mp.ump2.UMP2))
+
+        dfumf = dfmf0.to_uhf()
+        dfgmf = dfmf0.to_ghf()
+        self.assertTrue(isinstance(dfmf0.MP2(), mp.dfmp2.DFMP2))
+        self.assertTrue(isinstance(dfumf.MP2(), mp.dfump2.DFUMP2))
+        self.assertTrue(isinstance(dfgmf.MP2(), mp.dfgmp2.DFGMP2))
 
     def test_mp2_scanner(self):
         pt_scanner = mp.MP2(mf).as_scanner()

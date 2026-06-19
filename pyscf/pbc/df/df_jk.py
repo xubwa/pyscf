@@ -448,8 +448,12 @@ def get_k_kpts(mydf, dm_kpts, hermi=1, kpts=numpy.zeros((1,3)), kpts_band=None,
         log.debug2('get_k_kpts: build K from symm mo coeff')
         nmo = skmoR[0,0].shape[1]
         log.debug2('get_k_kpts: rank(dm) = %d / %d', nmo, nao)
-        skmoI_mask = numpy.asarray([[abs(skmoI[i,k]).max() > cell.precision
-                                     for k in range(nkpts)] for i in range(nset)])
+        # Taking care of the case skmoI is empty array.
+        # skmoI_mask = numpy.asarray([[abs(skmoI[i,k]).max() > cell.precision
+        #                              for k in range(nkpts)] for i in range(nset)])
+        skmoI_mask = numpy.asarray(
+            [[(skmoI[i,k].size > 0) and (numpy.abs(skmoI[i,k]).max() > cell.precision)
+            for k in range(nkpts)] for i in range(nset)])
         bufR = numpy.empty((mydf.blockdim*nao**2))
         bufI = numpy.empty((mydf.blockdim*nao**2))
         max_memory = max(2000, mydf.max_memory-lib.current_memory()[0])
@@ -1108,7 +1112,7 @@ def get_jk(mydf, dm, hermi=1, kpt=numpy.zeros(3),
 
     cell = mydf.cell
     dm = numpy.asarray(dm, order='C')
-    dms = _format_dms(dm, [kpt])
+    dms = _format_dms(dm, kpt.reshape(1, 3))
     nset, _, nao = dms.shape[:3]
     dms = dms.reshape(nset,nao,nao)
     j_real = gamma_point(kpt)
@@ -1431,7 +1435,10 @@ def _mo_from_dm(dms, method='eigh', shape=None, order='C', precision=DM2MO_PREC)
         raise RuntimeError('Unknown method %s' % method)
 
 def _format_dms(dm_kpts, kpts):
-    nkpts = len(kpts)
+    if kpts is None or kpts.ndim == 1:
+        nkpts = 1
+    else:
+        nkpts = len(kpts)
     nao = dm_kpts.shape[-1]
     dms = dm_kpts.reshape(-1,nkpts,nao,nao)
     if dms.dtype not in (numpy.double, numpy.complex128):
@@ -1449,6 +1456,10 @@ def _format_jks(v_kpts, dm_kpts, kpts_band, kpts):
     if kpts_band is kpts or kpts_band is None:
         return v_kpts.reshape(dm_kpts.shape)
     else:
+        if kpts is None or kpts.ndim == 1:
+            nkpts = 1
+        else:
+            nkpts = len(kpts)
         if getattr(kpts_band, 'ndim', None) == 1:
             v_kpts = v_kpts[:,0]
 # A temporary solution for issue 242. Looking for better ways to sort out the
@@ -1460,7 +1471,7 @@ def _format_jks(v_kpts, dm_kpts, kpts_band, kpts):
 # (Ndm,Nk,Nao,Nao)  (Nk,3)         Ndm
         if dm_kpts.ndim < 3:     # nset=None
             return v_kpts[0]
-        elif dm_kpts.ndim == 3 and dm_kpts.shape[0] == kpts.shape[0]:
+        elif dm_kpts.ndim == 3 and len(dm_kpts) == nkpts:
             return v_kpts[0]
         else:  # dm_kpts.ndim == 4 or kpts.shape[0] == 1:  # nset=Ndm
             return v_kpts

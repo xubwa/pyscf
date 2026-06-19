@@ -28,6 +28,7 @@ Ref:
 '''
 
 import os
+import sys
 import ctypes
 import warnings
 import tempfile
@@ -254,7 +255,12 @@ class _RSGDFBuilder(Int3cBuilder):
 
         if not self.has_long_range():
             omega = auxcell.omega
-            j2c = auxcell.pbc_intor('int2c2e', hermi=1, kpts=uniq_kpts)
+            rcut = estimate_rs_2c2e_rcut(auxcell, omega, auxcell.precision*1e-6)
+            try:
+                auxcell.rcut, rcut_backup = rcut, auxcell.rcut
+                j2c = auxcell.pbc_intor('int2c2e', hermi=1, kpts=uniq_kpts)
+            finally:
+                auxcell.rcut = rcut_backup
             if (auxcell.dimension >= 2 and omega != 0 and
                 auxcell.low_dim_ft_type != 'inf_vacuum'):
                 gamma_point_idx = member(np.zeros(3), uniq_kpts)
@@ -270,15 +276,8 @@ class _RSGDFBuilder(Int3cBuilder):
         rs_auxcell = self.rs_auxcell
         auxcell_c = rs_auxcell.compact_basis_cell()
         if auxcell_c.nbas > 0:
-            aux_exp = np.hstack(auxcell_c.bas_exps()).min()
-            if omega == 0:
-                theta = aux_exp / 2
-            else:
-                theta = 1./(2./aux_exp + omega**-2)
-            fac = 2*np.pi**3.5/auxcell.vol * aux_exp**-3 * theta**-1.5
-            rcut_sr = (np.log(fac / auxcell_c.rcut / precision + 1.) / theta)**.5
-            auxcell_c.rcut = rcut_sr
-            logger.debug1(self, 'auxcell_c  rcut_sr = %g', rcut_sr)
+            auxcell_c.rcut = estimate_rs_2c2e_rcut(auxcell_c, omega, precision)
+            logger.debug1(self, 'auxcell_c  rcut_sr = %g', auxcell_c.rcut)
             with auxcell_c.with_short_range_coulomb(omega):
                 sr_j2c = list(auxcell_c.pbc_intor('int2c2e', hermi=1, kpts=uniq_kpts))
             recontract_1d = rs_auxcell.recontract()
@@ -386,7 +385,8 @@ class _RSGDFBuilder(Int3cBuilder):
         # as cderi_file.
         fswap = lib.H5TmpFile(dir=os.path.dirname(cderi_file), prefix='.outcore_auxe2_swap')
         # Unlink swapfile to avoid trash files
-        os.unlink(fswap.filename)
+        if sys.platform != 'win32':
+            os.unlink(fswap.filename)
 
         log = logger.new_logger(self)
         cell = self.cell
@@ -1625,3 +1625,24 @@ def estimate_omega_for_ke_cutoff(cell, ke_cutoff, precision=None):
     log_rest = np.log(precision / (16*np.pi**2 * kmax**lmax))
     omega = (-.5 * ke_cutoff / log_rest)**.5
     return omega
+
+def estimate_rs_2c2e_rcut(auxcell, omega, precision=None):
+    if precision is None:
+        precision = auxcell.precision
+    ak, ck, lk = gto.most_diffuse_pgto(auxcell)
+    if omega == 0:
+        theta = ak / 2
+    else:
+        theta = 1./(omega**-2 + 2./ak)
+    norm_ang = (2*lk+1)/(4*np.pi)
+    c1 = ck**2 * norm_ang
+    fl = 2
+    fac = np.pi**2.5*c1 * theta**(lk*2-.5)
+    vol = auxcell.vol
+    rad = vol**(-1./3) * auxcell.rcut + 1
+    surface = 4*np.pi * rad**2
+    lattice_sum_factor = 2*np.pi*auxcell.rcut/(vol*theta) + surface
+    fac *= lattice_sum_factor / ak**(lk*2+3) * fl / precision
+    rcut = auxcell.rcut
+    rcut = (np.log(fac * rcut**(lk*2-1) + 1.) / theta)**.5
+    return rcut

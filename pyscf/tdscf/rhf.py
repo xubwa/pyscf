@@ -33,6 +33,7 @@ from pyscf import symm
 from pyscf.lib import logger
 from pyscf.scf import hf_symm
 from pyscf.scf import _response_functions # noqa
+from pyscf.gto.ppnl_velgauge import get_gth_pp_nl_velgauge_commutator
 from pyscf.data import nist
 from pyscf.tdscf._lr_eig import eigh as lr_eigh, eig as lr_eig, real_eig
 from pyscf import __config__
@@ -60,10 +61,11 @@ def _gen_tda_operation(td, fock_ao=None, singlet=True, wfnsym=None):
     assert fock_ao is None
     mf = td._scf
     mol = mf.mol
-    mo_coeff = mf.mo_coeff
+    mask = td.get_frozen_mask()
+    mo_coeff = mf.mo_coeff[:, mask]
     # assert (mo_coeff.dtype == numpy.double)
-    mo_energy = mf.mo_energy
-    mo_occ = mf.mo_occ
+    mo_energy = mf.mo_energy[mask]
+    mo_occ = mf.mo_occ[mask]
     nao, nmo = mo_coeff.shape
     occidx = numpy.where(mo_occ==2)[0]
     viridx = numpy.where(mo_occ==0)[0]
@@ -76,7 +78,7 @@ def _gen_tda_operation(td, fock_ao=None, singlet=True, wfnsym=None):
         if isinstance(wfnsym, str):
             wfnsym = symm.irrep_name2id(mol.groupname, wfnsym)
         wfnsym = wfnsym % 10  # convert to D2h subgroup
-        x_sym = _get_x_sym_table(mf)
+        x_sym = _get_x_sym_table(td)
         sym_forbid = x_sym != wfnsym
 
     e_ia = hdiag = mo_energy[viridx] - mo_energy[occidx,None]
@@ -84,7 +86,6 @@ def _gen_tda_operation(td, fock_ao=None, singlet=True, wfnsym=None):
         hdiag[sym_forbid] = 0
     hdiag = hdiag.ravel()
 
-    mo_coeff = numpy.asarray(numpy.hstack((orbo,orbv)), order='F')
     vresp = td.gen_response(singlet=singlet, hermi=0)
 
     def vind(zs):
@@ -104,15 +105,36 @@ def _gen_tda_operation(td, fock_ao=None, singlet=True, wfnsym=None):
 
     return vind, hdiag
 
-def _get_x_sym_table(mf):
+def get_frozen_mask(td):
+    '''Get boolean mask for the restricted reference orbitals.
+
+    In the returned boolean (mask) array of frozen orbital indices, the
+    element is False if it corresponds to the frozen orbital.
+
+    See mp2.get_frozen_mask
+    '''
+    moidx = numpy.ones(td._scf.mo_occ.size, dtype=bool)
+    if td.frozen is None:
+        pass
+    elif isinstance(td.frozen, (int, numpy.integer)):
+        moidx[:td.frozen] = False
+    elif hasattr(td.frozen, '__len__'):
+        moidx[list(td.frozen)] = False
+    else:
+        raise NotImplementedError
+    return moidx
+
+def _get_x_sym_table(td):
     '''Irrep (up to D2h symmetry) of each coefficient in X[nocc,nvir]'''
+    mf = td._scf
     mol = mf.mol
-    mo_occ = mf.mo_occ
-    orbsym = hf_symm.get_orbsym(mol, mf.mo_coeff)
+    mask = td.get_frozen_mask()
+    mo_occ = mf.mo_occ[mask]
+    orbsym = hf_symm.get_orbsym(mol, mf.mo_coeff[:, mask])
     orbsym = orbsym % 10  # convert to D2h irreps
     return orbsym[mo_occ==2,None] ^ orbsym[mo_occ==0]
 
-def get_ab(mf, mo_energy=None, mo_coeff=None, mo_occ=None):
+def get_ab(mf, frozen=None, mo_energy=None, mo_coeff=None, mo_occ=None):
     r'''A and B matrices for TDDFT response function.
 
     A[i,a,j,b] = \delta_{ab}\delta_{ij}(E_a - E_i) + (ai||jb)
@@ -124,6 +146,22 @@ def get_ab(mf, mo_energy=None, mo_coeff=None, mo_occ=None):
     if mo_coeff is None: mo_coeff = mf.mo_coeff
     if mo_occ is None: mo_occ = mf.mo_occ
     # assert (mo_coeff.dtype == numpy.double)
+
+    mo_coeff0 = numpy.copy(mo_coeff)
+    mo_occ0 = numpy.copy(mo_occ)
+
+    if frozen is not None:
+        # see get_frozen_mask()
+        moidx = numpy.ones(mf.mo_occ.size, dtype=bool)
+        if isinstance(frozen, (int, numpy.integer)):
+            moidx[:frozen] = False
+        elif hasattr(frozen, '__len__'):
+            moidx[list(frozen)] = False
+        else:
+            raise NotImplementedError
+        mo_energy = mo_energy[moidx]
+        mo_coeff = mo_coeff[:, moidx]
+        mo_occ = mo_occ[moidx]
 
     assert mo_coeff.dtype == numpy.float64
     mol = mf.mol
@@ -164,7 +202,7 @@ def get_ab(mf, mo_energy=None, mo_coeff=None, mo_occ=None):
                 b -= numpy.einsum('jaib->iajb', eri_mo[:nocc,nocc:,:nocc,nocc:]) * k_fac
 
         xctype = ni._xc_type(mf.xc)
-        dm0 = mf.make_rdm1(mo_coeff, mo_occ)
+        dm0 = mf.make_rdm1(mo_coeff0, mo_occ0)
         make_rho = ni._gen_rho_evaluator(mol, dm0, hermi=1, with_lapl=False)[0]
         mem_now = lib.current_memory()[0]
         max_memory = max(2000, mf.max_memory*.8-mem_now)
@@ -277,8 +315,9 @@ def get_nto(tdobj, state=1, threshold=OUTPUT_THRESHOLD, verbose=None):
         state_id = state - 1
 
     mol = tdobj.mol
-    mo_coeff = tdobj._scf.mo_coeff
-    mo_occ = tdobj._scf.mo_occ
+    mask = tdobj.get_frozen_mask()
+    mo_coeff = tdobj._scf.mo_coeff[:, mask]
+    mo_occ = tdobj._scf.mo_occ[mask]
     orbo = mo_coeff[:,mo_occ==2]
     orbv = mo_coeff[:,mo_occ==0]
     nocc = orbo.shape[1]
@@ -369,8 +408,9 @@ def get_nto(tdobj, state=1, threshold=OUTPUT_THRESHOLD, verbose=None):
 def analyze(tdobj, verbose=None):
     log = logger.new_logger(tdobj, verbose)
     mol = tdobj.mol
-    mo_coeff = tdobj._scf.mo_coeff
-    mo_occ = tdobj._scf.mo_occ
+    mask = tdobj.get_frozen_mask()
+    mo_coeff = tdobj._scf.mo_coeff[:, mask]
+    mo_occ = tdobj._scf.mo_occ[mask]
     nocc = numpy.count_nonzero(mo_occ == 2)
 
     e_ev = numpy.asarray(tdobj.e) * nist.HARTREE2EV
@@ -415,22 +455,26 @@ def analyze(tdobj, verbose=None):
                      i+1, dip[0], dip[1], dip[2], numpy.dot(dip, dip),
                      f_oscillator[i])
 
-        log.info('\n** Transition velocity dipole moments (imaginary part, AU) **')
-        log.info('state          X           Y           Z        Dip. S.      Osc.')
-        trans_v = tdobj.transition_velocity_dipole()
-        f_v = tdobj.oscillator_strength(gauge='velocity', order=0)
-        for i, ei in enumerate(tdobj.e):
-            v = trans_v[i]
-            log.info('%3d    %11.4f %11.4f %11.4f %11.4f %11.4f',
+        if tdobj.mol.ecp:
+            log.warn("ECP detected. Skipping calculation of transition velocity and "
+                     "magnetic dipole moments, which have not yet been implemented.")
+        else:
+            log.info('\n** Transition velocity dipole moments (imaginary part, AU) **')
+            log.info('state          X           Y           Z        Dip. S.      Osc.')
+            trans_v = tdobj.transition_velocity_dipole()
+            f_v = tdobj.oscillator_strength(gauge='velocity', order=0)
+            for i, ei in enumerate(tdobj.e):
+                v = trans_v[i]
+                log.info('%3d    %11.4f %11.4f %11.4f %11.4f %11.4f',
                      i+1, v[0], v[1], v[2], numpy.dot(v, v), f_v[i])
 
-        log.info('\n** Transition magnetic dipole moments (imaginary part, AU) **')
-        log.info('state          X           Y           Z')
-        trans_m = tdobj.transition_magnetic_dipole()
-        for i, ei in enumerate(tdobj.e):
-            m = trans_m[i]
-            log.info('%3d    %11.4f %11.4f %11.4f',
-                     i+1, m[0], m[1], m[2])
+            log.info('\n** Transition magnetic dipole moments (imaginary part, AU) **')
+            log.info('state          X           Y           Z')
+            trans_m = tdobj.transition_magnetic_dipole()
+            for i, ei in enumerate(tdobj.e):
+                m = trans_m[i]
+                log.info('%3d    %11.4f %11.4f %11.4f',
+                         i+1, m[0], m[1], m[2])
     return tdobj
 
 def _analyze_wfnsym(tdobj, x_sym, x):
@@ -461,13 +505,36 @@ def transition_dipole(tdobj, xy=None):
 def transition_velocity_dipole(tdobj, xy=None):
     '''Transition dipole moments in the velocity gauge (imaginary part only)
     '''
-    ints = tdobj.mol.intor('int1e_ipovlp', comp=3, hermi=2)
-    v = tdobj._contract_multipole(ints, hermi=False, xy=xy)
+    ints_p = tdobj.mol.intor('int1e_ipovlp', comp=3, hermi=0)
+    if tdobj.mol.pseudo:
+        r_vnl_commutator = get_gth_pp_nl_velgauge_commutator(tdobj.mol, q=numpy.zeros(3)).real
+    elif tdobj.mol.ecp:
+        raise NotImplementedError(
+            "The commutator term for transition velocity dipole with ECP\n"
+            "has not been implemented."
+        )
+    else:
+        r_vnl_commutator = 0.0
+    # velocity operator = p - i[r, V_nl]
+    # Because int1e_ipovlp is ( nabla \| ) = ( \| -nabla ) = p / i, we have
+    # Im [ vel. ] = int1e_ipovlp - [ r, V_nl ].
+    # Note that the matrix of [ r_a, V_nl ] (a = 1, 2, 3) is real and anti-Hermitian.
+    # References:
+    # [1] 10.1021/acs.jctc.2c00644
+    # [2] 10.1103/PhysRevB.62.4927
+
+    velocity_operator = ints_p - r_vnl_commutator
+    v = tdobj._contract_multipole(velocity_operator, hermi=False, xy=xy)
     return -v
 
 def transition_magnetic_dipole(tdobj, xy=None):
     '''Transition magnetic dipole moments (imaginary part only)'''
     mol = tdobj.mol
+    if mol.pseudo or mol.ecp:
+        raise NotImplementedError(
+            "The commutator term for velocity gauge transition magnetic\n"
+            "dipole with ECP or pseudopotentials has not been implemented."
+        )
     with mol.with_common_orig(_charge_center(mol)):
         ints = mol.intor('int1e_cg_irxp', comp=3, hermi=2)
     m_pol = tdobj._contract_multipole(ints, hermi=False, xy=xy)
@@ -486,6 +553,11 @@ def transition_velocity_quadrupole(tdobj, xy=None):
     '''Transition quadrupole moments in the velocity gauge (imaginary part only)
     '''
     mol = tdobj.mol
+    if mol.pseudo or mol.ecp:
+        raise NotImplementedError(
+            "The commutator term for velocity gauge transition quadrupole\n"
+            "with ECP or pseudopotentials has not been implemented."
+        )
     nao = mol.nao_nr()
     with mol.with_common_orig(_charge_center(mol)):
         ints = mol.intor('int1e_irp', comp=9, hermi=0).reshape(3,3,nao,nao)
@@ -497,6 +569,11 @@ def transition_magnetic_quadrupole(tdobj, xy=None):
     '''Transition magnetic quadrupole moments (imaginary part only)'''
     XX, XY, XZ, YX, YY, YZ, ZX, ZY, ZZ = range(9)
     mol = tdobj.mol
+    if mol.pseudo or mol.ecp:
+        raise NotImplementedError(
+            "The commutator term for transition magnetic quadrupole\n"
+            "with ECP or pseudopotentials has not been implemented."
+        )
     nao = mol.nao_nr()
     with mol.with_common_orig(_charge_center(mol)):
         ints = mol.intor('int1e_irrp', comp=27, hermi=0).reshape(3,9,nao,nao)
@@ -520,6 +597,11 @@ def transition_velocity_octupole(tdobj, xy=None):
     '''Transition octupole moments in the velocity gauge (imaginary part only)
     '''
     mol = tdobj.mol
+    if mol.pseudo or mol.ecp:
+        raise NotImplementedError(
+            "The commutator term for velocity gauge transition octupole\n"
+            "with ECP or pseudopotentials has not been implemented."
+        )
     nao = mol.nao_nr()
     with mol.with_common_orig(_charge_center(mol)):
         ints = mol.intor('int1e_irrp', comp=27, hermi=0).reshape(3,3,3,nao,nao)
@@ -544,8 +626,9 @@ def _contract_multipole(tdobj, ints, hermi=True, xy=None):
     if not tdobj.singlet:
         return numpy.zeros((nstates,) + pol_shape)
 
-    mo_coeff = tdobj._scf.mo_coeff
-    mo_occ = tdobj._scf.mo_occ
+    mask = tdobj.get_frozen_mask()
+    mo_coeff = tdobj._scf.mo_coeff[:, mask]
+    mo_occ = tdobj._scf.mo_occ[mask]
     orbo = mo_coeff[:,mo_occ==2]
     orbv = mo_coeff[:,mo_occ==0]
 
@@ -605,6 +688,31 @@ def oscillator_strength(tdobj, e=None, xy=None, gauge='length', order=0):
             logger.debug(tdobj, '    %s', f_m+f_o)
 
     return f
+
+def dipole_spectral_function(tdobj, e=None, xy=None, gauge='length', freqs=None, eta=1e-3):
+    """Dipole spectral function.
+
+    S(omega) = sum_n f_n delta(omega - Omega_n)
+    """
+    if e is None:
+        e = tdobj.e
+    f = tdobj.oscillator_strength(e=e, xy=xy, gauge=gauge)
+
+    def lorentz_broad(w, w0, eta):
+        # approximate a delta function by eta/(pi*((w-w0)^2+eta^2))
+        return eta / (numpy.pi * ((w-w0)**2 + eta**2))
+    spec = numpy.zeros_like(freqs)
+    for ei, fi in zip(e, f):
+        spec += fi * lorentz_broad(freqs, ei, eta)
+    return spec
+
+def photoabsorption_cross_section(tdobj, e=None, xy=None, gauge='length', freqs=None, eta=1e-3):
+    """Photoabsorption cross section.
+    sigma(omega) = 2 pi^2 / c * S(omega)
+    """
+    spec = tdobj.dipole_spectral_function(e=e, xy=xy, gauge=gauge, freqs=freqs, eta=eta)
+    # sigma = 2 pi^2 S(omega) / c
+    return 2 * numpy.pi**2 * spec / nist.LIGHT_SPEED
 
 
 def as_scanner(td):
@@ -673,17 +781,20 @@ class TDBase(lib.StreamObject):
 
     _keys = {
         'conv_tol', 'nstates', 'singlet', 'lindep', 'level_shift',
-        'max_cycle', 'mol', 'chkfile', 'wfnsym', 'converged', 'e', 'xy',
+        'max_cycle', 'mol', 'chkfile', 'frozen', 'wfnsym', 'converged', 'e', 'xy',
     }
 
-    def __init__(self, mf):
+    def __init__(self, mf, frozen=None):
         self.verbose = mf.verbose
         self.stdout = mf.stdout
         self.mol = mf.mol
+        if mf.mo_coeff is None and mf.mol.nelectron > 0:
+            mf.run()
         self._scf = mf
         self.max_memory = mf.max_memory
         self.chkfile = mf.chkfile
 
+        self.frozen = frozen
         self.wfnsym = None
 
         # xy = (X,Y), normalized to 1/2: 2(XX-YY) = 1
@@ -698,6 +809,12 @@ class TDBase(lib.StreamObject):
     @nroots.setter
     def nroots(self, x):
         self.nstates = x
+
+    def set_frozen(self, method='auto', window=(-1000.0, 1000.0)):
+        from pyscf.cc.ccsd import set_frozen
+        from pyscf.tdscf import ghf, dhf
+        is_ghf = isinstance(self, (ghf.TDA, ghf.TDHF, dhf.TDA, dhf.TDHF))
+        return set_frozen(self, method=method, window=window, is_gcc=is_ghf)
 
     @property
     def e_tot(self):
@@ -722,22 +839,21 @@ class TDBase(lib.StreamObject):
         log.info('eigh level_shift = %g', self.level_shift)
         log.info('eigh max_cycle = %d', self.max_cycle)
         log.info('chkfile = %s', self.chkfile)
+        if self.frozen is not None:
+            log.info('frozen orbitals %s', self.frozen)
         log.info('max_memory %d MB (current use %d MB)',
                  self.max_memory, lib.current_memory()[0])
         if not self._scf.converged:
             log.warn('Ground state SCF is not converged')
         log.info('\n')
 
-    def check_sanity(self):
-        if self._scf.mo_coeff is None:
-            raise RuntimeError('SCF object is not initialized')
-        lib.StreamObject.check_sanity(self)
-
     def reset(self, mol=None):
         if mol is not None:
             self.mol = mol
         self._scf.reset(mol)
         return self
+
+    get_frozen_mask = get_frozen_mask
 
     def gen_vind(self, mf=None):
         raise NotImplementedError
@@ -752,9 +868,10 @@ class TDBase(lib.StreamObject):
         return mf.gen_response(*args, with_nlc=not self.exclude_nlc, **kwargs)
 
     @lib.with_doc(get_ab.__doc__)
-    def get_ab(self, mf=None):
+    def get_ab(self, mf=None, frozen=None):
         if mf is None: mf = self._scf
-        return get_ab(mf)
+        if frozen is None: frozen = self.frozen
+        return get_ab(mf, frozen=frozen)
 
     def get_precond(self, hdiag):
         def precond(x, e, *args):
@@ -778,19 +895,23 @@ class TDBase(lib.StreamObject):
     transition_velocity_octupole   = transition_velocity_octupole
     transition_magnetic_dipole     = transition_magnetic_dipole
     transition_magnetic_quadrupole = transition_magnetic_quadrupole
+    dipole_spectral_function       = dipole_spectral_function
+    photoabsorption_cross_section  = photoabsorption_cross_section
 
     as_scanner = as_scanner
 
+    def Gradients(self):
+        raise NotImplementedError
+
     def nuc_grad_method(self):
-        from pyscf.grad import tdrhf
-        return tdrhf.Gradients(self)
+        return self.Gradients()
 
     def _finalize(self):
         '''Hook for dumping results and clearing up the object.'''
         if not all(self.converged):
             logger.note(self, 'TD-SCF states %s not converged.',
                         [i for i, x in enumerate(self.converged) if not x])
-        logger.note(self, 'Excited State energies (eV)\n%s', self.e * nist.HARTREE2EV)
+        logger.note(self, 'Excitation energies (eV)\n%s', self.e * nist.HARTREE2EV)
         return self
 
     def to_gpu(self):
@@ -799,18 +920,23 @@ class TDBase(lib.StreamObject):
 class TDA(TDBase):
     '''Tamm-Dancoff approximation
 
-    Attributes:
+    Input Attributes:
         conv_tol : float
-            Diagonalization convergence tolerance.  Default is 1e-9.
+            Convergence is achieved when the norm of the residual for a state is
+            below this threshold. Default is 1e-5.
         nstates : int
             Number of TD states to be computed. Default is 3.
+        frozen : int or list
+            Orbitals indices to be frozen during the TDDFT diagonalization.
+        wfnsym : str
+            The irrep name
 
     Saved results:
 
-        converged : bool
-            Diagonalization converged or not
+        converged : bool array
+            Indicates whether each excited state is converged.
         e : 1D array
-            excitation energy for each excited state.
+            Excitation energy for each excited state.
         xy : A list of two 2D arrays
             The two 2D arrays are Excitation coefficients X (shape [nocc,nvir])
             and de-excitation coefficients Y (shape [nocc,nvir]) for each
@@ -824,7 +950,7 @@ class TDA(TDBase):
         # TODO: remove the _gen_tda_operation, merge it to this gen_vind
         return _gen_tda_operation(self, singlet=self.singlet, wfnsym=self.wfnsym)
 
-    def init_guess(self, mf, nstates=None, wfnsym=None, return_symmetry=False):
+    def get_init_guess(self, mf, nstates=None, wfnsym=None, return_symmetry=False):
         '''
         Generate initial guess for TDA
 
@@ -839,8 +965,9 @@ class TDA(TDBase):
         if nstates is None: nstates = self.nstates
         if wfnsym is None: wfnsym = self.wfnsym
 
-        mo_energy = mf.mo_energy
-        mo_occ = mf.mo_occ
+        mask = self.get_frozen_mask()
+        mo_energy = mf.mo_energy[mask]
+        mo_occ = mf.mo_occ[mask]
         occidx = numpy.where(mo_occ==2)[0]
         viridx = numpy.where(mo_occ==0)[0]
         e_ia = (mo_energy[viridx] - mo_energy[occidx,None]).ravel()
@@ -848,7 +975,7 @@ class TDA(TDBase):
         nstates = min(nstates, nov)
 
         if (wfnsym is not None or return_symmetry) and mf.mol.symmetry:
-            x_sym = _get_x_sym_table(mf).ravel()
+            x_sym = _get_x_sym_table(self).ravel()
             if wfnsym is not None:
                 if isinstance(wfnsym, str):
                     wfnsym = symm.irrep_name2id(mf.mol.groupname, wfnsym)
@@ -875,6 +1002,10 @@ class TDA(TDBase):
         else:
             return x0
 
+    def init_guess(self, mf, nstates=None, wfnsym=None, return_symmetry=False):
+        logger.warn(self, 'TDDFT.init_guess method is deprecated. Please use get_init_guess instead.')
+        return self.get_init_guess(mf, nstates, wfnsym, return_symmetry)
+
     def kernel(self, x0=None, nstates=None):
         '''TDA diagonalization solver
         '''
@@ -898,10 +1029,10 @@ class TDA(TDBase):
 
         x0sym = None
         if x0 is None:
-            x0, x0sym = self.init_guess(
+            x0, x0sym = self.get_init_guess(
                 self._scf, self.nstates, return_symmetry=True)
         elif mol.symmetry:
-            x_sym = _get_x_sym_table(self._scf).ravel()
+            x_sym = _get_x_sym_table(self).ravel()
             x0sym = [_guess_wfnsym_id(self, x_sym, x) for x in x0]
 
         self.converged, self.e, x1 = lr_eigh(
@@ -909,8 +1040,9 @@ class TDA(TDBase):
             nroots=nstates, x0sym=x0sym, pick=pickeig, max_cycle=self.max_cycle,
             max_memory=self.max_memory, verbose=log)
 
-        nocc = (self._scf.mo_occ>0).sum()
-        nmo = self._scf.mo_occ.size
+        mo_occ = self._scf.mo_occ[self.get_frozen_mask()]
+        nocc = (mo_occ>0).sum()
+        nmo = mo_occ.size
         nvir = nmo - nocc
         # 1/sqrt(2) because self.x is for alpha excitation and 2(X^+*X) = 1
         self.xy = [(xi.reshape(nocc,nvir)*numpy.sqrt(.5),0) for xi in x1]
@@ -923,7 +1055,19 @@ class TDA(TDBase):
         self._finalize()
         return self.e, self.xy
 
-    to_gpu = lib.to_gpu
+    def Gradients(self):
+        if getattr(self._scf, 'with_df', None):
+            logger.warn(self, 'TDDFT Gradients with DF approximation is not available. '
+                        'TDDFT Gradients are computed using exact integrals')
+        from pyscf.grad import tdrhf
+        return tdrhf.Gradients(self)
+
+    def to_gpu(self):
+        import cupy as cp
+        out = lib.to_gpu(self)
+        if out.xy is not None:
+            out.xy = [(cp.asarray(x), y) for x, y in out.xy]
+        return out
 
 CIS = TDA
 
@@ -942,10 +1086,11 @@ def gen_tdhf_operation(mf, fock_ao=None, singlet=True, wfnsym=None,
 def _gen_tdhf_operation(td, fock_ao=None, singlet=True, wfnsym=None):
     mf = td._scf
     mol = mf.mol
-    mo_coeff = mf.mo_coeff
+    mask = td.get_frozen_mask()
+    mo_coeff = mf.mo_coeff[:, mask]
     # assert (mo_coeff.dtype == numpy.double)
-    mo_energy = mf.mo_energy
-    mo_occ = mf.mo_occ
+    mo_energy = mf.mo_energy[mask]
+    mo_occ = mf.mo_occ[mask]
     nao, nmo = mo_coeff.shape
     occidx = numpy.where(mo_occ==2)[0]
     viridx = numpy.where(mo_occ==0)[0]
@@ -958,7 +1103,7 @@ def _gen_tdhf_operation(td, fock_ao=None, singlet=True, wfnsym=None):
         if isinstance(wfnsym, str):
             wfnsym = symm.irrep_name2id(mol.groupname, wfnsym)
         wfnsym = wfnsym % 10  # convert to D2h subgroup
-        sym_forbid = _get_x_sym_table(mf) != wfnsym
+        sym_forbid = _get_x_sym_table(td) != wfnsym
 
     assert fock_ao is None
 
@@ -1013,7 +1158,8 @@ class TDHF(TDBase):
 
     Attributes:
         conv_tol : float
-            Diagonalization convergence tolerance.  Default is 1e-4.
+            Abosolute accuracy for eigenvalues in Davidson diagonalization.
+            Default is 1e-5.
         nstates : int
             Number of TD states to be computed. Default is 3.
 
@@ -1036,13 +1182,13 @@ class TDHF(TDBase):
         # TODO: remove the _gen_tdhf_operation, merge it to this gen_vind
         return _gen_tdhf_operation(self, None, self.singlet, self.wfnsym)
 
-    def init_guess(self, mf, nstates=None, wfnsym=None, return_symmetry=False):
+    def get_init_guess(self, mf, nstates=None, wfnsym=None, return_symmetry=False):
         if return_symmetry:
-            x0, x0sym = TDA.init_guess(self, mf, nstates, wfnsym, return_symmetry)
+            x0, x0sym = TDA.get_init_guess(self, mf, nstates, wfnsym, return_symmetry)
             y0 = numpy.zeros_like(x0)
             return numpy.hstack([x0, y0]), x0sym
         else:
-            x0 = TDA.init_guess(self, mf, nstates, wfnsym, return_symmetry)
+            x0 = TDA.get_init_guess(self, mf, nstates, wfnsym, return_symmetry)
             y0 = numpy.zeros_like(x0)
             return numpy.hstack([x0, y0])
 
@@ -1051,6 +1197,10 @@ class TDHF(TDBase):
         '''
         log = logger.new_logger(self)
         cpu0 = (logger.process_clock(), logger.perf_counter())
+        mf = self._scf
+        if mf.mo_energy is None:
+            mf.run()
+
         self.check_sanity()
         self.dump_flags()
         if nstates is None:
@@ -1085,10 +1235,10 @@ class TDHF(TDBase):
 
         x0sym = None
         if x0 is None:
-            x0, x0sym = self.init_guess(
+            x0, x0sym = self.get_init_guess(
                 self._scf, self.nstates, return_symmetry=True)
         elif mol.symmetry:
-            x_sym = y_sym = _get_x_sym_table(self._scf).ravel()
+            x_sym = y_sym = _get_x_sym_table(self).ravel()
             x_sym = numpy.append(x_sym, y_sym)
             x0sym = [_guess_wfnsym_id(self, x_sym, x) for x in x0]
 
@@ -1097,8 +1247,9 @@ class TDHF(TDBase):
             nroots=nstates, x0sym=x0sym, pick=pickeig, max_cycle=self.max_cycle,
             max_memory=self.max_memory, verbose=log)
 
-        nocc = numpy.count_nonzero(self._scf.mo_occ)
-        nmo = self._scf.mo_occ.size
+        mo_occ = self._scf.mo_occ[self.get_frozen_mask()]
+        nocc = numpy.count_nonzero(mo_occ)
+        nmo = mo_occ.size
         nvir = nmo - nocc
 
         def norm_xy(z):
@@ -1118,11 +1269,14 @@ class TDHF(TDBase):
         self._finalize()
         return self.e, self.xy
 
-    def nuc_grad_method(self):
-        from pyscf.grad import tdrhf
-        return tdrhf.Gradients(self)
+    Gradients = TDA.Gradients
 
-    to_gpu = lib.to_gpu
+    def to_gpu(self):
+        import cupy as cp
+        out = lib.to_gpu(self)
+        if out.xy is not None:
+            out.xy = [(cp.asarray(x), cp.asarray(y)) for x, y in out.xy]
+        return out
 
 RPA = TDRHF = TDHF
 

@@ -119,6 +119,7 @@ def rotation_const(mass, atom_coords, unit='GHz'):
     im = numpy.einsum('z,zr,zs->rs', mass, r, r)
     im = numpy.eye(3) * im.trace() - im
     e = numpy.sort(numpy.linalg.eigvalsh(im))
+    e[abs(e) < 1e-9] = 0.0
 
     unit_im = nist.ATOMIC_MASS * (nist.BOHR_SI)**2
     unit_hz = nist.HBAR / (4 * numpy.pi * unit_im)
@@ -345,7 +346,10 @@ def dump_thermo(mol, results):
 def dump_normal_mode(mol, results):
     dump = mol.stdout.write
     freq_wn = results['freq_wavenumber']
-    idx = freq_wn.real > 0
+    if numpy.iscomplexobj(freq_wn):
+        assert numpy.all(numpy.logical_or(abs(freq_wn.real) < 1e-10, abs(freq_wn.imag) < 1e-10))
+        freq_wn = freq_wn.real - abs(freq_wn.imag)
+    idx = range(len(freq_wn)) # freq_wn.real > 0
     freq_wn = freq_wn.real[idx]
     nfreq = freq_wn.size
 

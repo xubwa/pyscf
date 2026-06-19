@@ -386,9 +386,6 @@ class TDBase(rhf.TDBase):
     get_nto = get_nto
     _contract_multipole = _contract_multipole  # needed by transition dipoles
 
-    def nuc_grad_method(self):
-        raise NotImplementedError
-
 
 @lib.with_doc(rhf.TDA.__doc__)
 class TDA(TDBase):
@@ -400,7 +397,7 @@ class TDA(TDBase):
         assert mf is None or mf is self._scf
         return _gen_tda_operation(self)
 
-    def init_guess(self, mf, nstates=None, wfnsym=None):
+    def get_init_guess(self, mf, nstates=None, wfnsym=None):
         if nstates is None: nstates = self.nstates
         mo_energy = mf.mo_energy
         mo_occ = mf.mo_occ
@@ -417,7 +414,7 @@ class TDA(TDBase):
         e_threshold += self.deg_eia_thresh
 
         idx = numpy.where(e_ia <= e_threshold)[0]
-        x0 = numpy.zeros((idx.size, nov))
+        x0 = numpy.zeros((idx.size, nov), dtype=numpy.complex128)
         for i, j in enumerate(idx):
             x0[i, j] = 1  # Koopmans' excitations
         return x0
@@ -443,7 +440,7 @@ class TDA(TDBase):
             return w[idx], v[:,idx], idx
 
         if x0 is None:
-            x0 = self.init_guess(self._scf, self.nstates)
+            x0 = self.get_init_guess(self._scf, self.nstates)
 
         self.converged, self.e, x1 = lr_eigh(
             vind, x0, precond, tol_residual=self.conv_tol, lindep=self.lindep,
@@ -531,8 +528,8 @@ class TDHF(TDBase):
         assert mf is None or mf is self._scf
         return _gen_tdhf_operation(self)
 
-    def init_guess(self, mf, nstates=None, wfnsym=None):
-        x0 = TDA.init_guess(self, mf, nstates, wfnsym)
+    def get_init_guess(self, mf, nstates=None, wfnsym=None):
+        x0 = TDA.get_init_guess(self, mf, nstates, wfnsym)
         y0 = numpy.zeros_like(x0)
         return numpy.hstack([x0, y0])
 
@@ -542,6 +539,10 @@ class TDHF(TDBase):
         '''TDHF diagonalization with non-Hermitian eigenvalue solver
         '''
         cpu0 = (logger.process_clock(), logger.perf_counter())
+        mf = self._scf
+        if mf.mo_energy is None:
+            mf.run()
+
         self.check_sanity()
         self.dump_flags()
         if nstates is None:
@@ -562,7 +563,7 @@ class TDHF(TDBase):
                                                       real_eigenvectors=False)
 
         if x0 is None:
-            x0 = self.init_guess(self._scf, self.nstates)
+            x0 = self.get_init_guess(self._scf, self.nstates)
 
         self.converged, w, x1 = lr_eig(
             vind, x0, precond, tol_residual=self.conv_tol, lindep=self.lindep,

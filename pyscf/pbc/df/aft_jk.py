@@ -154,9 +154,9 @@ def get_k_kpts(mydf, dm_kpts, hermi=1, kpts=numpy.zeros((1,3)), kpts_band=None,
     weight = 1. / nkpts
 
     aosym = 's1'
-    bvk_kmesh = k2gamma.kpts_to_kmesh(cell, kpts)
+    kmesh = k2gamma.kpts_to_kmesh(cell, kpts)
     rcut = ft_ao.estimate_rcut(cell)
-    supmol = ft_ao.ExtendedMole.from_cell(cell, bvk_kmesh, rcut.max())
+    supmol = ft_ao.ExtendedMole.from_cell(cell, kmesh, rcut.max())
     supmol = supmol.strip_basis(rcut)
 
     t_rev_pairs = group_by_conj_pairs(cell, kpts, return_kpts_pairs=False)
@@ -282,9 +282,7 @@ def get_k_kpts(mydf, dm_kpts, hermi=1, kpts=numpy.zeros((1,3)), kpts_band=None,
 
     # Add ewald_exxdiv contribution because G=0 was not included in the
     # non-uniform grids
-    if (exxdiv == 'ewald' and
-        (cell.dimension < 2 or  # 0D and 1D are computed with inf_vacuum
-         (cell.dimension == 2 and cell.low_dim_ft_type == 'inf_vacuum'))):
+    if exxdiv == 'ewald' and cell.low_dim_ft_type == 'inf_vacuum':
         _ewald_exxdiv_for_G0(cell, kpts, dms, vk_kpts, kpts)
 
     if time_reversal_symmetry:
@@ -360,9 +358,7 @@ def get_k_for_bands(mydf, dm_kpts, hermi=1, kpts=numpy.zeros((1,3)), kpts_band=N
 
     # Add ewald_exxdiv contribution because G=0 was not included in the
     # non-uniform grids
-    if (exxdiv == 'ewald' and
-        (cell.dimension < 2 or  # 0D and 1D are computed with inf_vacuum
-         (cell.dimension == 2 and cell.low_dim_ft_type == 'inf_vacuum'))):
+    if exxdiv == 'ewald' and cell.low_dim_ft_type == 'inf_vacuum':
         _ewald_exxdiv_for_G0(cell, kpts, dms, vk_kpts, kpts_band)
 
     return _format_jks(vk_kpts, dm_kpts, input_band, kpts)
@@ -659,7 +655,7 @@ def get_jk(mydf, dm, hermi=1, kpt=numpy.zeros(3),
     t1 = (logger.process_clock(), logger.perf_counter())
 
     dm = numpy.asarray(dm, order='C')
-    dms = _format_dms(dm, [kpt])
+    dms = _format_dms(dm, kpt.reshape(1, 3))
     nset, _, nao = dms.shape[:3]
     dms = dms.reshape(nset,nao,nao)
     j_real = is_zero(kpt)
@@ -751,9 +747,7 @@ def get_jk(mydf, dm, hermi=1, kpt=numpy.zeros(3),
             vk = vkR + vkI * 1j
         # Add ewald_exxdiv contribution because G=0 was not included in the
         # non-uniform grids
-        if (exxdiv == 'ewald' and
-            (cell.dimension < 2 or  # 0D and 1D are computed with inf_vacuum
-             (cell.dimension == 2 and cell.low_dim_ft_type == 'inf_vacuum'))):
+        if exxdiv == 'ewald' and cell.low_dim_ft_type == 'inf_vacuum':
             _ewald_exxdiv_for_G0(cell, kpt, dms, vk)
         vk = vk.reshape(dm.shape)
     return vj, vk

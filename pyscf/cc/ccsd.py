@@ -953,7 +953,11 @@ class CCSDBase(lib.StreamObject):
                 'CCSD calculation should be initialized with HF object.\n'
                 'DFT can be converted to HF object with the mf.to_hf() method\n')
 
-        if mo_coeff is None: mo_coeff = mf.mo_coeff
+        if mo_coeff is None:
+            mo_coeff = mf.mo_coeff
+            if mo_coeff is None and mf.mol.nelectron > 0:
+                mf.run()
+                mo_coeff = mf.mo_coeff
         if mo_occ is None: mo_occ = mf.mo_occ
 
         self.mol = mf.mol
@@ -1256,14 +1260,7 @@ class CCSDBase(lib.StreamObject):
     def nuc_grad_method(self):
         raise NotImplementedError
 
-    # to_gpu can be reused only when __init__ still takes mf
-    def to_gpu(self):
-        mf = self.base.to_gpu()
-        from importlib import import_module
-        mod = import_module(self.__module__.replace('pyscf', 'gpu4pyscf'))
-        cls = getattr(mod, self.__class__.__name__)
-        obj = cls(mf)
-        return obj
+    to_gpu = lib.to_gpu
 
 class CCSD(CCSDBase):
     __doc__ = CCSDBase.__doc__
