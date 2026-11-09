@@ -34,9 +34,8 @@ def tearDownModule():
     del mol, eri
 
 
-def _build(m, method='twostep', tau=1e-5, **kwargs):
-    c = df.CD(m, tau=tau, method=method, **kwargs)
-    return c.build()._cderi
+def _build(m, tau=1e-5):
+    return df.CD(m, tau=tau).build()._cderi
 
 
 def _benzene(basis, rot=numpy.eye(3)):
@@ -50,19 +49,24 @@ def _benzene(basis, rot=numpy.eye(3)):
 class KnownValues(unittest.TestCase):
     def test_accuracy(self):
         # every assembled integral within tau
-        for method in ('onestep', 'twostep'):
-            for tau in (1e-4, 1e-6):
-                L = _build(mol, method, tau)
-                self.assertLessEqual(abs(eri - L.T.dot(L)).max(), tau)
+        for tau in (1e-4, 1e-6):
+            c = df.CD(mol, tau=tau).build()
+            L = c._cderi
+            self.assertLessEqual(abs(eri - L.T.dot(L)).max(), tau)
+            self.assertEqual(c.metric_chol.shape, (L.shape[0],) * 2)
+            self.assertEqual(sum(U.shape[1] for _, U in c.pivots), L.shape[0])
 
-    def test_onestep_twostep(self):
-        # the same pivots, the same decomposition
-        c1 = df.CD(mol, tau=1e-5, method='onestep').build()
-        c2 = df.CD(mol, tau=1e-5, method='twostep').build()
-        L1, L2 = c1._cderi, c2._cderi
-        self.assertEqual(L1.shape, L2.shape)
-        self.assertAlmostEqual(abs(L1.T.dot(L1) - L2.T.dot(L2)).max(), 0, 12)
-        self.assertEqual(c2.metric_chol.shape, (L2.shape[0],) * 2)
+    def test_compact_columns(self):
+        # in-place removal of columns from the rows of a flat buffer
+        n, ncol = 7, 11
+        buf = numpy.random.default_rng(0).random(n * ncol + 13)
+        ref = buf[:n*ncol].reshape(n, ncol).copy()
+        keep = numpy.array([0, 3, 4, 9, 10])
+        for blksize in (1, 3, None):
+            b = buf.copy()
+            out = df.cd._compact_columns(b, n, ncol, keep, blksize)
+            self.assertTrue(numpy.shares_memory(out, b))
+            self.assertAlmostEqual(abs(out[:n] - ref[:, keep]).max(), 0, 14)
 
     def test_scf(self):
         # the CD mean field is the RHF of the assembled integrals L^T L
@@ -139,14 +143,41 @@ class KnownValues(unittest.TestCase):
             e2 = scf.RHF(mol).density_fit(with_df=cd).run().e_tot
             self.assertAlmostEqual(e2, e1, 10)
 
+    def test_outcore(self):
+        # vectors written in blocks of pairs (df.DF layout): the same vectors
+        from pyscf.ao2mo.outcore import _load_from_h5g
+        import h5py
+        c = df.CD(mol, tau=1e-6).build()
+        L = c._cderi
+        with tempfile.TemporaryDirectory() as tmp:
+            fn = os.path.join(tmp, 'cderi.h5')
+            log = lib.logger.new_logger(c, 0)
+            for blksize in (7, 100, None):
+                c._rebuild_outcore(mol, c.pivots, fn, 4000, log, blksize)
+                with h5py.File(fn, 'r') as f:
+                    nblk = len(f['j3c'])
+                    L1 = _load_from_h5g(f['j3c'], 0, L.shape[0])
+                self.assertAlmostEqual(abs(L1 - L).max(), 0, 12)
+                if blksize == 7:
+                    self.assertGreater(nblk, 1)
+
     def test_max_memory(self):
-        for method in ('onestep', 'twostep'):
-            c = df.CD(mol, tau=1e-8, method=method)
-            c.max_memory = lib.current_memory()[0] + .2
-            self.assertRaises(MemoryError, c.build)
+        # the estimate fails before the decomposition; with force the check
+        # while the vectors are made still raises
+        c = df.CD(mol, tau=1e-8)
+        c.max_memory = lib.current_memory()[0] - 100
+        with self.assertRaisesRegex(MemoryError, 'estimated'):
+            c.build()
+        c.force = True
+        self.assertRaises(MemoryError, c.build)
+
+    def test_memory_estimate(self):
+        # on the high side: above the number of vectors
+        for tau in (1e-3, 1e-4, 1e-6, 1e-8):
+            L = _build(mol, tau)
+            self.assertGreater(df.cd.estimate_nvec(mol.nao, tau), L.shape[0])
 
     def test_not_supported(self):
-        self.assertRaises(ValueError, df.CD(mol, method='threestep').build)
         c = df.CD(mol, tau=1e-4)
         dm = numpy.eye(mol.nao)
         self.assertRaises(NotImplementedError, c.get_jk, dm, omega=.3)
