@@ -83,7 +83,7 @@ def get_atm_nrhf(mol, atomic_configuration=elements.NRSRHF_CONFIGURATION):
             atm_hf.run()
             atm_scf_result[element] = (atm_hf.e_tot, atm_hf.mo_energy,
                                        atm_hf.mo_coeff, atm_hf.mo_occ)
-    return atm_scf_result
+    return atm_hf, atm_scf_result
 
 
 class AtomSphAverageRHF(hf.RHF):

@@ -935,13 +935,13 @@ class StateAverageFCISolver:
 
         log = logger.new_logger(self, kwargs.get('verbose'))
         if log.verbose >= logger.DEBUG:
-            if getattr(fcibase, 'spin_square', None):
-                ss = self.states_spin_square(c, norb, nelec)[0]
-                for i, ei in enumerate(e):
-                    log.debug('state %d  E = %.15g S^2 = %.7f', i, ei, ss[i])
-            else:
-                for i, ei in enumerate(e):
-                    log.debug('state %d  E = %.15g', i, ei)
+            #if getattr(fcibase, 'spin_square', None):
+            #    ss = self.states_spin_square(c, norb, nelec)[0]
+            #    for i, ei in enumerate(e):
+            #        log.debug('state %d  E = %.15g S^2 = %.7f', i, ei, ss[i])
+            #else:
+            for i, ei in enumerate(e):
+                log.debug('state %d  E = %.15g', i, ei)
         return numpy.einsum('i,i->', e, self.weights), c
 
     def approx_kernel(self, h1, h2, norb, nelec, ci0=None, **kwargs):

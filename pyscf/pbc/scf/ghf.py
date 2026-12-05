@@ -56,6 +56,7 @@ def get_jk(mf, cell=None, dm=None, hermi=0, kpt=None, kpts_band=None,
     dmaa = dms[:,:nao,:nao]
     dmab = dms[:,nao:,:nao]
     dmbb = dms[:,nao:,nao:]
+    print('dtype of density matrix', dms.dtype)
     if with_k:
         if hermi:
             dms = np.stack((dmaa, dmbb, dmab))

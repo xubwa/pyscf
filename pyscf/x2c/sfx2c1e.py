@@ -143,9 +143,9 @@ class SFX2C1E_SCF(x2c._X2C_SCF):
 
         if unit.upper() == 'DEBYE':
             mol_dip *= nist.AU2DEBYE
-            log.note('Dipole moment(X, Y, Z, Debye): %8.5f, %8.5f, %8.5f', *mol_dip)
+            log.note('Dipole moment(X, Y, Z, Debye): %18.15e, %18.15e, %18.15e', *mol_dip)
         else:
-            log.note('Dipole moment(X, Y, Z, A.U.): %8.5f, %8.5f, %8.5f', *mol_dip)
+            log.note('Dipole moment(X, Y, Z, A.U.): %18.15e, %18.15e, %18.15e', *mol_dip)
         return mol_dip
 
     def _transfer_attrs_(self, dst):
@@ -182,6 +182,12 @@ class SpinFreeX2CHelper(x2c.X2CHelperBase):
             # matrix with the external get_xmat method
             x = self.get_xmat(xmol)
             h1 = x2c._get_hcore_fw(t, v, w, s, x, c)
+        elif 'SPEC' in self.approx.upper():
+            sox2c = x2c.X2C(xmol)
+            hx2cso = sox2c.get_hcore()
+            from socutils.tools import spinor2sph
+            h1 = spinor2sph.spinor2sph_soc(xmol, hx2cso)[0]
+            print(f'special scheme, first transform spinor x2c, then do spin separation')
 
         elif 'ATOM' in self.approx.upper():
             atom_slices = xmol.offset_nr_by_atom()

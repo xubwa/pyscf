@@ -54,8 +54,8 @@ def get_veff(ks, cell=None, dm=None, dm_last=0, vhf_last=0, hermi=1,
     hybrid = ni.libxc.is_hybrid_xc(ks.xc)
 
     # TODO GKS with hybrid functional
-    if hybrid:
-        raise NotImplementedError
+    #if hybrid:
+    #    raise NotImplementedError
 
     # TODO GKS with multigrid method
     if isinstance(ks._numint, multigrid.MultiGridNumInt):
@@ -81,16 +81,18 @@ def get_veff(ks, cell=None, dm=None, dm_last=0, vhf_last=0, hermi=1,
     t0 = logger.timer(ks, 'vxc', *t0)
 
     if not hybrid:
+        print('get_j')
         vj = ks.get_j(cell, dm, hermi, kpt, kpts_band)
         vxc += vj
     else:
         omega, alpha, hyb = ks._numint.rsh_and_hybrid_coeff(ks.xc, spin=cell.spin)
+        print(f'Omega={omega}, Alpha={alpha}, hyb={hyb}')
         if omega == 0:
             vj, vk = ks.get_jk(cell, dm, hermi, kpt, kpts_band)
             vk *= hyb
         elif alpha == 0: # LR=0, only SR exchange
-            vj = ks.get_j(cell, dm, hermi, kpt, kpts_band)
             vk = ks.get_k(cell, dm, hermi, kpt, kpts_band, omega=-omega)
+            vj = ks.get_j(cell, dm, hermi, kpt, kpts_band)
             vk *= hyb
         elif hyb == 0: # SR=0, only LR exchange
             vj = ks.get_j(cell, dm, hermi, kpt, kpts_band)

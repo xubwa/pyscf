@@ -97,7 +97,7 @@ class DFGMP2(gmp2.GMP2):
     reset = dfmp2.DFRMP2.reset
 
     def loop_ao2mo(self, mo_coeff, nocc, orbspin):
-        assert self._scf.istype('GHF')
+        #assert self._scf.istype('GHF')
         nao, nmo = mo_coeff.shape
         complex_orb = mo_coeff.dtype == np.complex128
         if orbspin is None:

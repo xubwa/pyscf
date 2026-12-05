@@ -323,9 +323,13 @@ class SpinOrbitalX2CHelper(X2CHelperBase):
                     z = -xmol.atom_charge(ia)
                     v1 = _block_diag(z * xmol.intor('int1e_rinv', shls_slice=shls_slice))
                     w1 = _sigma_dot(z * xmol.intor('int1e_sprinvsp', shls_slice=shls_slice))
-                x[p0:p1,p0:p1] = _x2c1e_xmatrix(t1, v1, w1, s1, c)
+                xi = _x2c1e_xmatrix(t1, v1, w1, s1, c)
+                nslice = p1 - p0
+                x[p0:p1, p0:p1] = xi[:nslice, :nslice]
+                x[nao+p0: nao+p1, nao+p0: nao+p1] = xi[nslice:, nslice:]
+                x[p0:p1, nao+p0: nao+p1] = xi[:nslice, nslice:]
+                x[nao+p0: nao+p1,p0:p1] = xi[nslice:, :nslice]
             h1 = _get_hcore_fw(t, v, w, s, x, c)
-
         else:
             h1 = _x2c1e_get_hcore(t, v, w, s, c)
 

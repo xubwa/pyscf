@@ -61,32 +61,39 @@ def kernel(mf, conv_tol=1e-9, conv_tol_grad=None,
     else:
         dm = dm0
 
-    if mf.init_guess != 'chkfile':
-        mf._coulomb_level = 'LLLL'
+    #if mf.init_guess != 'chkfile':
+    #    mf._coulomb_level = 'LLLL'
+    #mf._coulomb_level='SSSS'
     cycles = 0
-    if dm0 is None and mf._coulomb_level.upper() == 'LLLL':
-        scf_conv, e_tot, mo_energy, mo_coeff, mo_occ \
-                = hf.kernel(mf, 1e-2, 1e-1,
-                            dump_chk, dm0=dm, callback=callback,
-                            conv_check=False)
-        cycles += mf.cycles
-        dm = mf.make_rdm1(mo_coeff, mo_occ)
-        mf._coulomb_level = 'SSLL'
+    #if dm0 is None and mf._coulomb_level.upper() == 'LLLL':
+    #    scf_conv, e_tot, mo_energy, mo_coeff, mo_occ \
+    #            = hf.kernel(mf, 1e-2, 1e-1,
+    #                        dump_chk, dm0=dm, callback=callback,
+    #                        conv_check=False)
+    #    cycles += mf.cycles
+    #    dm = mf.make_rdm1(mo_coeff, mo_occ)
+    #    mf._coulomb_level = 'SSLL'
 
-    if mf.with_ssss:
-        if dm0 is None and (mf._coulomb_level.upper() == 'SSLL' or
-                            mf._coulomb_level.upper() == 'LLSS'):
-            scf_conv, e_tot, mo_energy, mo_coeff, mo_occ \
-                    = hf.kernel(mf, 1e-3, 1e-1,
-                                dump_chk, dm0=dm, callback=callback,
-                                conv_check=False)
-            cycles += mf.cycles
-            dm = mf.make_rdm1(mo_coeff, mo_occ)
-        mf._coulomb_level = 'SSSS'
-    else:
-        mf._coulomb_level = 'SSLL'
+    #if mf.with_ssss:
+    #    if dm0 is None and (mf._coulomb_level.upper() == 'SSLL' or
+    #                        mf._coulomb_level.upper() == 'LLSS'):
+    #        scf_conv, e_tot, mo_energy, mo_coeff, mo_occ \
+    #                = hf.kernel(mf, 1e-3, 1e-1,
+    #                            dump_chk, dm0=dm, callback=callback,
+    #                            conv_check=False)
+    #        cycles += mf.cycles
+    #        dm = mf.make_rdm1(mo_coeff, mo_occ)
+    #    mf._coulomb_level = 'SSSS'
+    #else:
+    #    mf._coulomb_level = 'SSLL'
 
-    out = hf.kernel(mf, conv_tol, conv_tol_grad, dump_chk, dm0=dm,
+    #scf_conv, e_tot, mo_energy, mo_coeff, mo_occ \
+    #        = hf.kernel(mf, 1e-3, 1e-1,
+    #                    dump_chk, dm0=dm, callback=callback,
+    #                    conv_check=False)
+    #rand_mat = numpy.random.rand(*dm.shape) + 1j * numpy.random.rand(*dm.shape)
+    #rand_mat = (rand_mat + rand_mat.conj().T) / 2
+    out = hf.kernel(mf, conv_tol, conv_tol_grad, dump_chk, dm0=None,
                     callback=callback, conv_check=conv_check)
     mf.cycles = cycles + mf.cycles
     return out
@@ -603,7 +610,7 @@ employing the updated GWH rule from doi:10.1021/ja00480a005.''')
         opt_ssss = _VHFOpt(mol, 'int2e_spsp1spsp2_spinor',
                            'CVHFrkbllll_prescreen', 'CVHFrkb_q_cond',
                            'CVHFrkb_dm_cond',
-                           direct_scf_tol=self.direct_scf_tol/c1**4)
+                           direct_scf_tol=self.direct_scf_tol)
         opt_ssss.direct_scf_tol = self.direct_scf_tol
         opt_ssss.q_cond *= c1**2
         set_vkscreen(opt_ssss, 'CVHFrkbllll_vkscreen')
@@ -632,12 +639,12 @@ employing the updated GWH rule from doi:10.1021/ja00480a005.''')
             opt_gaunt_lsls = _VHFOpt(mol, intor_prefix + 'ssp1ssp2_spinor',
                                  'CVHFrkb_gaunt_lsls_prescreen', 'CVHFrkb_asym_q_cond',
                                  'CVHFrkb_dm_cond',
-                                 direct_scf_tol=self.direct_scf_tol/c1**2)
+                                 direct_scf_tol=self.direct_scf_tol)
 
             opt_gaunt_lssl = _VHFOpt(mol, intor_prefix + 'ssp1sps2_spinor',
                                  'CVHFrkb_gaunt_lssl_prescreen', 'CVHFrkb_asym_q_cond',
                                  'CVHFrkb_dm_cond',
-                                 direct_scf_tol=self.direct_scf_tol/c1**2)
+                                 direct_scf_tol=self.direct_scf_tol)
 
             logger.timer(self, 'init_direct_scf_gaunt_breit', *cpu0)
         #return None, None, None, None, None

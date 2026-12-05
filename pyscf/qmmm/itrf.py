@@ -22,6 +22,7 @@ QM/MM helper functions that modify the QM methods.
 
 import numpy
 from scipy.special import erf
+from scipy.linalg import block_diag
 import pyscf
 from pyscf import lib
 from pyscf import gto
@@ -92,7 +93,8 @@ def qmmm_for_scf(method, mm_mol):
     Args:
         mm_mol : MM Mole object
     '''
-    assert (isinstance(method, (scf.hf.SCF, mcscf.casci.CASBase)))
+    from socutils.mcscf import zcasbase
+    assert (isinstance(method, (scf.hf.SCF, mcscf.casci.CASBase, zcasbase.CASBase)))
 
     if isinstance(method, scf.hf.SCF):
         # Avoid to initialize QMMM twice
@@ -155,6 +157,8 @@ class QMMMSCF(QMMM):
         max_memory = self.max_memory - lib.current_memory()[0]
         blksize = int(min(max_memory*1e6/8/nao**2, 200))
         blksize = max(blksize, 1)
+        nao = mol.nao_nr()
+        v = numpy.zeros((nao, nao)) # mm pontential in spherical basis
         if mm_mol.charge_model == 'gaussian':
             expnts = mm_mol.get_zetas()
 
@@ -171,11 +175,21 @@ class QMMMSCF(QMMM):
                                        aosym='s2ij', cintopt=cintopt)
                 v += numpy.einsum('xk,k->x', j3c, -charges[i0:i1])
             v = lib.unpack_tril(v)
-            h1e += v
         else:
             for i0, i1 in lib.prange(0, charges.size, blksize):
                 j3c = mol.intor('int1e_grids', hermi=1, grids=coords[i0:i1])
-                h1e += numpy.einsum('kpq,k->pq', j3c, -charges[i0:i1])
+                v += numpy.einsum('kpq,k->pq', j3c, -charges[i0:i1])
+        if isinstance(self, scf.ghf.GHF):
+            v = block_diag(v, v)
+        from socutils.scf import spinor_hf, spinor_hf_df
+        from socutils.mcscf import zcasbase
+        if isinstance(self, (spinor_hf.SCF, spinor_hf_df.SCF, zcasbase.CASBase)):
+            v = block_diag(v, v)
+            v = spinor_hf.sph2spinor(mol, v)
+        from numpy.linalg import norm
+        h1e += v
+        print('qmmm hcore',  norm(h1e))
+
         return h1e
 
     def energy_nuc(self):

@@ -225,6 +225,7 @@ ALIAS = {
     'ccpwcvdz'   : 'cc-pwCVDZ.dat',
     'ccpwcvtz'   : 'cc-pwCVTZ.dat',
     'ccpwcvqz'   : 'cc-pwCVQZ.dat',
+    'ccpwcvqzx2c'   : 'ccpwcvqz-x2c.dat',
     'ccpwcv5z'   : 'cc-pwCV5Z.dat',
     'ccpwcvdzdk' : 'cc-pwCVDZ-DK.dat',
     'ccpwcvtzdk' : 'cc-pwCVTZ-DK.dat',

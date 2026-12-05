@@ -97,15 +97,30 @@ class SFX2C1E_SCF(x2c._X2C_SCF):
                 kpts = self.kpt
             else:
                 kpts = kpt
+        if self.chkfile is not None:
+            try:
+                hcore = lib.chkfile.load(self.chkfile, 'x2c/hcore')
+                if hcore is not None:
+                    return hcore
+                else:
+                    print(f'hcore not found in {self.chkfile}, continue to calculate it')
+            except:
+                print(f'hcore not found in {self.chkfile}, continue to calculate it')
         if self.with_x2c:
             hcore = self.with_x2c.get_hcore(cell, kpts)
             if isinstance(self, kghf.KGHF):
                 hcore = [scipy.linalg.block_diag(h, h) for h in hcore]
             elif isinstance(self, ghf.GHF):
                 hcore = scipy.linalg.block_diag(hcore, hcore)
+            if self.chkfile is not None:
+                lib.chkfile.save(self.chkfile, 'x2c/hcore', hcore)
             return hcore
         else:
-            return super(x2c._X2C_SCF, self).get_hcore(cell, kpts)
+            hcore = super(x2c._X2C_SCF, self).get_hcore(cell, kpts)
+            if self.chkfile is not None:
+                lib.chkfile.save(self.chkfile, 'x2c/hcore', hcore)
+            return hcore
+            #return super(x2c._X2C_SCF, self).get_hcore(cell, kpts)
 
 class PBCX2CHelper(x2c.X2C):
 
@@ -145,8 +160,10 @@ class SpinFreeX2CHelper(PBCX2CHelper):
             atom_slices = xcell.offset_nr_by_atom()
             nao = xcell.nao_nr()
             x = numpy.zeros((nao,nao))
+            tloc = numpy.zeros((nao,nao))
             vloc = numpy.zeros((nao,nao))
             wloc = numpy.zeros((nao,nao))
+            sloc = numpy.zeros((nao,nao))
             for ia in range(xcell.natm):
                 ish0, ish1, p0, p1 = atom_slices[ia]
                 shls_slice = (ish0, ish1, ish0, ish1)
@@ -156,17 +173,21 @@ class SpinFreeX2CHelper(PBCX2CHelper):
                     z = -xcell.atom_charge(ia)
                     v1 = z * xcell.intor('int1e_rinv', shls_slice=shls_slice)
                     w1 = z * xcell.intor('int1e_prinvp', shls_slice=shls_slice)
+                tloc[p0:p1,p0:p1] = t1
                 vloc[p0:p1,p0:p1] = v1
                 wloc[p0:p1,p0:p1] = w1
+                sloc[p0:p1,p0:p1] = s1
+             
                 x[p0:p1,p0:p1] = x2c._x2c1e_xmatrix(t1, v1, w1, s1, c)
-        else:
-            w = get_pnucp(with_df, kpts_lst)
+        #else:
+        w = get_pnucp(with_df, kpts_lst)
 
         t = xcell.pbc_intor('int1e_kin', 1, lib.HERMITIAN, kpts_lst)
         s = xcell.pbc_intor('int1e_ovlp', 1, lib.HERMITIAN, kpts_lst)
         if cell.pseudo:
             raise NotImplementedError
         else:
+            from pyscf.pbc.scf.hf import get_nuc
             v = lib.asarray(with_df.get_nuc(kpts_lst))
         if self.basis is not None:
             s22 = s
@@ -174,14 +195,23 @@ class SpinFreeX2CHelper(PBCX2CHelper):
 
         h1_kpts = []
         for k in range(len(kpts_lst)):
-            if 'ATOM' in self.approx.upper():
+            if 'ATOM' in self.approx.upper() in self.approx.upper():
                 # The treatment of pnucp local part has huge effects to hcore
                 #h1 = x2c._get_hcore_fw(t[k], vloc, wloc, s[k], x, c) - vloc + v[k]
                 #h1 = x2c._get_hcore_fw(t[k], v[k], w[k], s[k], x, c)
-                h1 = x2c._get_hcore_fw(t[k], v[k], wloc, s[k], x, c)
+                h1 = x2c._get_hcore_fw(t[k], v[k], w[k], s[k], x, c)
+                print(h1.shape)
             else:
                 xk = x2c._x2c1e_xmatrix(t[k], v[k], w[k], s[k], c)
                 h1 = x2c._get_hcore_fw(t[k], v[k], w[k], s[k], xk, c)
+            if 'LATOM' in self.approx.upper():
+                print('special latom')
+                hloc = x2c._get_hcore_fw(tloc, vloc, wloc, sloc, x, c)
+                #h1 = x2c._get_hcore_fw(t[k],v[k],w[k],s[k],x,c)
+                h1 = t[k] - tloc + v[k] - vloc + hloc
+                print(h1.shape)
+            if 'NR' in self.approx.upper():
+                h1 = v[k] + t[k]
 
             if self.basis is not None:
                 # If cell = xcell, U = identity matrix
@@ -291,12 +321,12 @@ def get_pnucp(mydf, kpts=None):
         # shape of Gpq (nkpts, nGv, nao_pair)
         Gpq = ft_kern(Gv[p0:p1], gxyz[p0:p1], Gvbase, kpt_allow, out=buf)
         for k, (GpqR, GpqI) in enumerate(zip(*Gpq)):
-            vR  = numpy.einsum('k,kx->x', vGR[p0:p1], GpqR)
-            vR += numpy.einsum('k,kx->x', vGI[p0:p1], GpqI)
+            vR  = lib.einsum('k,kx->x', vGR[p0:p1], GpqR)
+            vR += lib.einsum('k,kx->x', vGI[p0:p1], GpqI)
             wj[k] += vR
             if not is_zero(kpts_lst[k]):
-                vI  = numpy.einsum('k,kx->x', vGR[p0:p1], GpqI)
-                vI -= numpy.einsum('k,kx->x', vGI[p0:p1], GpqR)
+                vI  = lib.einsum('k,kx->x', vGR[p0:p1], GpqI)
+                vI -= lib.einsum('k,kx->x', vGI[p0:p1], GpqR)
                 wj[k] += vI * 1j
     t1 = log.timer_debug1('contracting pnucp', *t1)
 

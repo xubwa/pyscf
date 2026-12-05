@@ -220,8 +220,8 @@ class FCISolver(direct_spin1.FCISolver):
     def contract_2e(self, eri, fcivec, norb, nelec, link_index=None, **kwargs):
         return contract_2e(eri, fcivec, norb, nelec, link_index, **kwargs)
 
-    def spin_square(self, fcivec, norb, nelec):
-        return NotImplemented
+    #def spin_square(self, fcivec, norb, nelec):
+    #    return NotImplemented
 
     def make_rdm1(self, fcivec, norb, nelec, link_index=None):
         return make_rdm1(fcivec, norb, nelec, link_index)

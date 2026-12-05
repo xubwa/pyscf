@@ -37,7 +37,7 @@ def newton(mf):
     >>> mf.kernel()
     -1.0811707843774987
     '''
-    assert isinstance(mf, x2c.SCF)
+    #assert isinstance(mf, x2c.SCF)
 
     if isinstance(mf, newton_ah._CIAH_SOSCF):
         return mf

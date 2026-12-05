@@ -335,11 +335,12 @@ def get_jk(dfobj, dm, hermi=0, with_j=True, with_k=True, direct_scf_tol=1e-13):
         for eri1 in dfobj.loop():
             # uses numpy.matmul
             vj += dmtril.dot(eri1.T).dot(eri1)
-
     elif getattr(dm, 'mo_coeff', None) is not None:
         #TODO: test whether dm.mo_coeff matching dm
         mo_coeff = numpy.asarray(dm.mo_coeff, order='F')
         mo_occ   = numpy.asarray(dm.mo_occ)
+        #print('attr in df_jk', mo_coeff.shape)
+        #print('attr in df_jk', mo_occ)
         nmo = mo_occ.shape[-1]
         mo_coeff = mo_coeff.reshape(-1,nao,nmo)
         mo_occ   = mo_occ.reshape(-1,nmo)

@@ -101,11 +101,25 @@ class X2C1E_GSCF(x2c._X2C_SCF):
             else:
                 kpts = kpt
 
+        if self.chkfile is not None:
+            try:
+                hcore = lib.chkfile.load(self.chkfile, 'x2c/hcore')
+                if hcore is not None:
+                    return hcore
+                else:
+                    print(f'hcore not found in {self.chkfile}, continue to calculate it')
+            except:
+                print(f'hcore not found in {self.chkfile}, continue to calculate it')
         if self.with_x2c is not None:
             hcore = self.with_x2c.get_hcore(cell, kpts)
+            if self.chkfile is not None:
+                lib.chkfile.save(self.chkfile, 'x2c/hcore', hcore)
             return hcore
         else:
-            return super(x2c._X2C_SCF).get_hcore(cell, kpts)
+            hcore = super(x2c._X2C_SCF, self).get_hcore(cell, kpts)
+            if self.chkfile is not None:
+                lib.chkfile.save(self.chkfile, 'x2c/hcore', hcore)
+            return hcore
 
 class SpinOrbitalX2C1EHelper(sfx2c1e.PBCX2CHelper):
     def get_hcore(self, cell=None, kpts=None):
@@ -125,17 +139,39 @@ class SpinOrbitalX2C1EHelper(sfx2c1e.PBCX2CHelper):
         c = lib.param.LIGHT_SPEED
 
         if 'ATOM' in self.approx.upper():
-            raise NotImplementedError
-        else:
-            w_sr = sfx2c1e.get_pnucp(with_df, kpts_lst)
-            w_soc = get_pbc_pvxp(with_df, kpts_lst)
-            #w_soc = get_pbc_pvxp(xcell, kpts_lst)
-            w = []
-            for k in range(len(kpts_lst)):
-                w_spblk = numpy.vstack([w_soc[k], w_sr[k,None]])
-                w_k = _sigma_dot(w_spblk)
-                w.append(w_k)
-            w = lib.asarray(w)
+            atom_slices = xcell.offset_nr_by_atom()
+            nao = xcell.nao_nr()
+            nao_2c = nao * 2
+            x = numpy.zeros((nao_2c, nao_2c), dtype=complex)
+            for ia in range(xcell.natm):
+                ish0, ish1, p0, p1 = atom_slices[ia]
+                shls_slice = (ish0, ish1, ish0, ish1)
+                t1 = _block_diag(xcell.intor('int1e_kin', shls_slice=shls_slice))
+                s1 = _block_diag(xcell.intor('int1e_ovlp', shls_slice=shls_slice))
+                with xcell.with_rinv_at_nucleus(ia):
+                    z = -xcell.atom_charge(ia)
+                    v1 = _block_diag(z * xcell.intor('int1e_rinv', shls_slice=shls_slice))
+                    w1 = _sigma_dot(z * xcell.intor('int1e_sprinvsp', shls_slice=shls_slice))
+             
+                xi = x2c._x2c1e_xmatrix(t1, v1, w1, s1, c)
+                nslice = p1 - p0
+                xiaa = xi[:nslice, :nslice]
+                xibb = xi[nslice:, nslice:]
+                xiab = xi[:nslice, nslice:]
+                xiba = xi[nslice:, :nslice]
+                x[p0:p1, p0:p1] = xiaa
+                x[nao+p0:nao+p1, nao+p0:nao+p1] = xibb
+                x[p0:p1, nao+p0:nao+p1] = xiab
+                x[nao+p0:nao+p1, p0:p1] = xiba
+             
+        w_sr = sfx2c1e.get_pnucp(with_df, kpts_lst)
+        w_soc = get_pbc_pvxp(with_df, kpts_lst)
+        w = []
+        for k in range(len(kpts_lst)):
+            w_spblk = numpy.vstack([w_soc[k], w_sr[k,None]])
+            w_k = _sigma_dot(w_spblk)
+            w.append(w_k)
+        w = lib.asarray(w)
 
         t_aa = xcell.pbc_intor('int1e_kin', 1, lib.HERMITIAN, kpts_lst)
         t    = numpy.array([_block_diag(t_aa[k]) for k in range(len(kpts_lst))])
@@ -153,10 +189,11 @@ class SpinOrbitalX2C1EHelper(sfx2c1e.PBCX2CHelper):
         h1_kpts = []
         for k in range(len(kpts_lst)):
             if 'ATOM' in self.approx.upper():
-                raise NotImplementedError
+                xk = x
             else:
+                print(t[k].shape, v[k].shape, w[k].shape, s[k].shape)
                 xk = x2c._x2c1e_xmatrix(t[k], v[k], w[k], s[k], c)
-                h1 = x2c._get_hcore_fw(t[k], v[k], w[k], s[k], xk, c)
+            h1 = x2c._get_hcore_fw(t[k], v[k], w[k], s[k], xk, c)
 
             if self.basis is not None:
                 # If cell = xcell, U = identity matrix
@@ -248,14 +285,14 @@ def get_pbc_pvxp(mydf, kpts=None):
         # shape of Gpq (nkpts, nGv, nao_pair)
         Gpq = ft_kern(Gv[p0:p1], gxyz[p0:p1], Gvbase, kpt_allow)
         for k, (GpqR, GpqI) in enumerate(zip(*Gpq)):
-            vR  = numpy.einsum('k,ckpq->cpq', vGR[p0:p1], GpqR)
-            vR += numpy.einsum('k,ckpq->cpq', vGI[p0:p1], GpqI)
+            vR  = lib.einsum('k,ckpq->cpq', vGR[p0:p1], GpqR)
+            vR += lib.einsum('k,ckpq->cpq', vGI[p0:p1], GpqI)
             soc_mat[k] += vR
             if not is_zero(kpts_lst[k]):
-                vI  = numpy.einsum('k,ckpq->cpq', vGR[p0:p1], GpqI)
-                vI -= numpy.einsum('k,ckpq->cpq', vGI[p0:p1], GpqR)
+                vI  = lib.einsum('k,ckpq->cpq', vGR[p0:p1], GpqI)
+                vI -= lib.einsum('k,ckpq->cpq', vGI[p0:p1], GpqR)
                 soc_mat[k] += vI * 1j
-    t1 = log.timer_debug1('contracting pnucp', *t1)
+    t1 = log.timer_debug1('contracting pvxp', *t1)
 
     soc_mat_kpts = []
     for k, kpt in enumerate(kpts_lst):

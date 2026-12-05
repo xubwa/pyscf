@@ -403,7 +403,11 @@ def davidson1(aop, x0, precond, tol=1e-12, max_cycle=50, max_space=12,
     conv = numpy.zeros(nroots, dtype=bool)
     emin = None
 
+
+    t3m = (logger.process_clock(), logger.perf_counter())
     for icyc in range(max_cycle):
+        #print(icyc)
+        #t3m = log.timer('davidson iteration', *t3m)
         if fresh_start:
             if _incore:
                 xs = []

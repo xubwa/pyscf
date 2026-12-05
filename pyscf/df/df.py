@@ -101,6 +101,7 @@ class DF(lib.StreamObject):
     _keys = {'mol', 'auxmol'}
 
     def __init__(self, mol, auxbasis=None):
+        print('dfobj')
         self.mol = mol
         self.stdout = mol.stdout
         self.verbose = mol.verbose
@@ -116,6 +117,7 @@ class DF(lib.StreamObject):
         self._cderi = None
         self._vjopt = None
         self._rsh_df = {}  # Range separated Coulomb DF objects
+        print('df init')
 
     __getstate__, __setstate__ = lib.generate_pickle_methods(
             excludes=('_cderi_to_save', '_cderi', '_vjopt', '_rsh_df'),

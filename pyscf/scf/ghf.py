@@ -59,10 +59,10 @@ def init_guess_by_chkfile(mol, chkfile_name, project=None):
         project = not gto.same_basis_set(chk_mol, mol)
 
     # Check whether the two molecules are similar
-    if abs(mol.inertia_moment() - chk_mol.inertia_moment()).sum() > 0.5:
-        logger.warn(mol, "Large deviations found between the input "
-                    "molecule and the molecule from chkfile\n"
-                    "Initial guess density matrix may have large error.")
+    #if abs(mol.inertia_moment() - chk_mol.inertia_moment()).sum() > 0.5:
+    #    logger.warn(mol, "Large deviations found between the input "
+    #                "molecule and the molecule from chkfile\n"
+    #                "Initial guess density matrix may have large error.")
 
     if project:
         s = hf.get_ovlp(mol)

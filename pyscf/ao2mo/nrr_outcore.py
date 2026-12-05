@@ -57,7 +57,7 @@ def general(mol, mo_coeffs, erifile, dataname='eri_mo',
     nmoj = mo_coeffs[1].shape[1]
     nmok = mo_coeffs[2].shape[1]
     nmol = mo_coeffs[3].shape[1]
-    nao = mo_coeffs[0].shape[0]//2
+    nao = mol.nao_nr()
 
     if motype == 'j-spinor':
         ca, cb = mol.sph2spinor_coeff()
